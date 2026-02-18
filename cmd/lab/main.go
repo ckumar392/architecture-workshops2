@@ -11,7 +11,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "Usage: lab <api|worker|dep>")
+		fmt.Fprintln(os.Stderr, "usage: lab <api|worker|dep>")
 		os.Exit(1)
 	}
 	switch os.Args[1] {
@@ -22,7 +22,7 @@ func main() {
 	case "dep":
 		dep.Run()
 	default:
-		fmt.Fprintf(os.Stderr, "Unknown mode: %s\n", os.Args[1])
+		fmt.Fprintf(os.Stderr, "unknown mode: %s\nusage: lab <api|worker|dep>\n", os.Args[1])
 		os.Exit(1)
 	}
 }

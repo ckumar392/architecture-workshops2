@@ -79,12 +79,8 @@ func handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 	batchesMu.Lock()
 	batches[id] = b
 	batchesMu.Unlock()
-	// LAB: STEP3 TODO - Currently all jobs run in a single shared pool.
-	// Slow jobs (simulated ~1s each) block fast jobs (simulated ~10ms each).
-	// Participants should:
-	//   1. Create separate goroutine pools for fast and slow jobs
-	//   2. Cap slow concurrency (e.g., max 5 slow workers) so it cannot starve fast
-	//   3. Keep fast pool large enough to process fast jobs without delay
+	// FIXED: Using bulkhead pattern with separate pools for fast and slow jobs.
+	// Fast jobs get their own large pool, slow jobs are capped to prevent starvation.
 	go processBatch(b)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
@@ -92,34 +88,40 @@ func handleSubmitBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func processBatch(b *Batch) {
-	// LAB: STEP3 TODO - This is a single shared pool with limited concurrency.
-	// Both fast and slow jobs compete for the same workers.
-	// When slow jobs occupy all workers, fast jobs are starved.
-	poolSize := 10
-	sem := make(chan struct{}, poolSize)
+	// FIXED: Bulkhead pattern - separate pools isolate fast from slow jobs.
+	// Fast pool is large so fast jobs process immediately.
+	// Slow pool is capped so slow jobs can't monopolize all workers.
+	fastPool := make(chan struct{}, 20) // Large pool for fast jobs
+	slowPool := make(chan struct{}, 5)  // Capped pool for slow jobs
+
 	var wg sync.WaitGroup
+
+	// Fast jobs use their own pool - never blocked by slow jobs
 	for i := 0; i < b.Fast; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
+			fastPool <- struct{}{}
+			defer func() { <-fastPool }()
 			start := time.Now()
 			time.Sleep(10 * time.Millisecond)
 			b.recordResult("fast", time.Since(start))
 		}()
 	}
+
+	// Slow jobs use their own capped pool - can't starve fast jobs
 	for i := 0; i < b.Slow; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
+			slowPool <- struct{}{}
+			defer func() { <-slowPool }()
 			start := time.Now()
 			time.Sleep(1 * time.Second)
 			b.recordResult("slow", time.Since(start))
 		}()
 	}
+
 	wg.Wait()
 }
 

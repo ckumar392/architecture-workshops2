@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
 
 // Client calls the dependency simulator service.
@@ -14,26 +15,37 @@ type Client struct {
 }
 
 // NewClient creates a dep client pointing at the given base URL.
-// LAB: STEP1 TODO - The http.Client here has no timeout configured.
-// Participants should add transport-level timeouts and ensure requests
-// use the caller's context for deadline propagation.
+// FIXED: Added transport-level timeouts to prevent hanging requests.
 func NewClient(baseURL string) *Client {
 	return &Client{
 		BaseURL: baseURL,
-		// LAB: STEP1 TODO - add Timeout and/or a custom Transport with
-		// TLSHandshakeTimeout, ResponseHeaderTimeout, etc.
-		HTTPClient: &http.Client{},
+		HTTPClient: &http.Client{
+			Timeout: 2 * time.Second, // Overall request timeout
+			Transport: &http.Transport{
+				TLSHandshakeTimeout:   1 * time.Second,
+				ResponseHeaderTimeout: 1 * time.Second,
+				IdleConnTimeout:       30 * time.Second,
+			},
+		},
 	}
 }
 
 // Call invokes the /work endpoint on the dep service.
-// LAB: STEP1 TODO - This function ignores the context. Participants should:
-//  1. Use context.WithTimeout to enforce a deadline
-//  2. Use http.NewRequestWithContext so the HTTP call respects cancellation
+// FIXED: Now uses context for deadline propagation and cancellation.
 func Call(ctx context.Context, c *Client, sleep string, failRate string) (string, error) {
+	// Enforce a request-level deadline using context
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
 	url := fmt.Sprintf("%s/work?sleep=%s&fail=%s", c.BaseURL, sleep, failRate)
-	// LAB: STEP1 TODO - replace http.Get with http.NewRequestWithContext(ctx, ...)
-	resp, err := c.HTTPClient.Get(url)
+
+	// Use NewRequestWithContext so the HTTP call respects cancellation
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", fmt.Errorf("creating request: %w", err)
+	}
+
+	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("dep call failed: %w", err)
 	}

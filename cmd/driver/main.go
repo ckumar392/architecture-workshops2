@@ -3,56 +3,32 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
-	"strings"
+	"os/exec"
+	"runtime"
 
 	"github.com/infobloxopen/architecture-workshops2/pkg/driver"
 	"github.com/infobloxopen/architecture-workshops2/pkg/report"
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
+	if len(os.Args) < 3 || os.Args[1] != "run" {
+		fmt.Fprintln(os.Stderr, "usage: driver run <scenario>")
+		fmt.Fprintln(os.Stderr, "scenarios: timeouts, tx, bulkheads, autoscale")
 		os.Exit(1)
 	}
-	switch os.Args[1] {
-	case "run":
-		if len(os.Args) < 3 {
-			fmt.Fprintln(os.Stderr, "Usage: driver run <scenario>")
-			fmt.Fprintf(os.Stderr, "Available: %s\n", strings.Join(driver.ListScenarios(), ", "))
-			os.Exit(1)
-		}
-		runScenario(os.Args[2])
-	case "list":
-		for _, s := range driver.ListScenarios() {
-			sc := driver.Registry[s]
-			fmt.Printf("  %-12s %s\n", s, sc.Description)
-		}
-	default:
-		usage()
-		os.Exit(1)
-	}
-}
-
-func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: driver <command>")
-	fmt.Fprintln(os.Stderr, "Commands:")
-	fmt.Fprintln(os.Stderr, "  run <scenario>   Run a scenario and generate report")
-	fmt.Fprintln(os.Stderr, "  list             List available scenarios")
-}
-
-func runScenario(name string) {
-	scenario, ok := driver.Registry[name]
+	scenarioName := os.Args[2]
+	scenario, ok := driver.Registry[scenarioName]
 	if !ok {
-		fmt.Fprintf(os.Stderr, "Unknown scenario: %s\n", name)
-		fmt.Fprintf(os.Stderr, "Available: %s\n", strings.Join(driver.ListScenarios(), ", "))
+		fmt.Fprintf(os.Stderr, "unknown scenario: %s\n", scenarioName)
+		fmt.Fprintln(os.Stderr, "available: timeouts, tx, bulkheads, autoscale")
 		os.Exit(1)
 	}
+
 	fmt.Printf("==> Running scenario: %s\n", scenario.Name)
 	fmt.Printf("    %s\n", scenario.Description)
-	fmt.Printf("    Target: %s | RPS: %d | Duration: %s\n",
-		scenario.TargetURL, scenario.RPS, scenario.Duration)
+	fmt.Printf("    Target: %s\n", scenario.TargetURL)
+	fmt.Printf("    RPS: %d, Duration: %s\n", scenario.RPS, scenario.Duration)
 	fmt.Println()
 
 	runner := driver.NewRunner(driver.RunConfig{
@@ -63,21 +39,29 @@ func runScenario(name string) {
 		Duration:    scenario.Duration,
 		Concurrency: scenario.Concurrency,
 	})
+
 	ctx := context.Background()
-	data := runner.Run(ctx)
-	data.Scenario = scenario.Name
+	runData := runner.Run(ctx)
 
-	score, scoreLine := driver.Score(data, scenario)
-	data.Score = score
-	data.ScoreLine = scoreLine
-	fmt.Println(scoreLine)
-	fmt.Println()
+	// Score the run
+	score, scoreLine := driver.Score(runData, scenario)
+	runData.Score = score
+	runData.ScoreLine = scoreLine
 
+	// Generate report
 	reportsDir := "reports"
-	reportPath, err := report.Generate(data, reportsDir)
+	reportPath, err := report.Generate(runData, reportsDir)
 	if err != nil {
-		log.Fatalf("Failed to generate report: %v", err)
+		fmt.Fprintf(os.Stderr, "error generating report: %v\n", err)
+		os.Exit(1)
 	}
-	fmt.Printf("==> Report: %s\n", reportPath)
-	report.OpenReport(reportPath)
+
+	fmt.Println()
+	fmt.Printf("SCORE: %d/100\n", score)
+	fmt.Printf("Report: %s\n", reportPath)
+
+	// Auto-open on Mac
+	if runtime.GOOS == "darwin" {
+		exec.Command("open", reportPath).Start()
+	}
 }
